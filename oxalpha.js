@@ -539,7 +539,8 @@ class OxAlphaDriver {
   }
 
   async getLastAssistantText(chatId) {
-    const page = this.pages[chatId] || this.page;
+    const page = this.pages[chatId];
+    if (!page) return '';
     try {
       return await page.evaluate((sel) => {
         const els = window.__pickAll(sel.assistant);
@@ -554,7 +555,7 @@ class OxAlphaDriver {
   }
 
   async getHistory(chatId) {
-    const page = this.pages[chatId] || this.page;
+    const page = this.pages[chatId];
     if (!page) return [];
     try {
       return await page.evaluate((sel) => {

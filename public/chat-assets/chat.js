@@ -79,7 +79,7 @@ function renderSidebar(chats){
         e.stopPropagation();
         if(!confirm("Delete chat?")) return;
         await fetch("/api/chat-delete",{method:"POST",headers:{"Content-Type":"application/json",...clientHeaders()},body:JSON.stringify({chatId:ch.id})});
-        if(activeChatId===ch.id){ activeChatId=null; showEmpty(); }
+        if(activeChatId===ch.id){ activeChatId=null; clearMessages(); showEmpty(); }
         refreshChats();
       });
       sidebarChats.appendChild(el);
@@ -389,17 +389,26 @@ async function sendMessage(text, imgs, files){
   if(!activeChatId){
     try{
       const r=await fetch("/api/new-chat",{method:"POST",headers:{"Content-Type":"application/json",...clientHeaders()}});
-      const j=await r.json(); activeChatId=j.id||j.chatId||crypto.randomUUID();
-    }catch{ activeChatId=crypto.randomUUID(); }
+      const j=await r.json(); activeChatId=j.id||j.chatId||null;
+    }catch{ activeChatId=null; }
     refreshChats();
   }
   const bubble=addAssistantBubble();
   let full="";
+  let lastPaint=0;
+  const paint=()=>{ lastPaint=Date.now(); bubble.setContent(full,false); scrollToBottom(); };
   abortCtrl=new AbortController();
   try{
     const body={message:prompt, chatId:activeChatId};
     if(imgs.length) body.images=imgs.map(im=>({name:im.name,dataUrl:im.url}));
-    const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",...clientHeaders()},body:JSON.stringify(body),signal:abortCtrl.signal});
+    let res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",...clientHeaders()},body:JSON.stringify(body),signal:abortCtrl.signal});
+    if(res.status===404){
+      activeChatId=null; refreshChats();
+      const r2=await fetch("/api/new-chat",{method:"POST",headers:{"Content-Type":"application/json",...clientHeaders()}});
+      try{ const j2=await r2.json(); activeChatId=j2.id||j2.chatId||null; }catch{}
+      body.chatId=activeChatId;
+      res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",...clientHeaders()},body:JSON.stringify(body),signal:abortCtrl.signal});
+    }
     if(!res.ok || !res.body){ const t=await res.text().catch(()=>res.statusText); throw new Error(t||"request failed"); }
     const reader=res.body.getReader(); const dec=new TextDecoder(); let buf="";
     while(true){
@@ -413,14 +422,15 @@ async function sendMessage(text, imgs, files){
         if(!data) continue;
         try{
           const j=JSON.parse(data);
-          if(j.type==="delta" && j.text){ full+=j.text; bubble.setContent(full,false); scrollToBottom(); }
-          else if(j.type==="reset"){ full=""; bubble.setContent(full,false); }
-          else if(j.type==="done" && j.text){ full=j.text; bubble.setContent(full,false); }
-          else if(j.type==="error"){ bubble.setContent("Error: "+(j.message||j.text||j.code),false); }
+          if(j.type==="delta" && j.text){ full+=j.text; if(Date.now()-lastPaint>70) paint(); }
+          else if(j.type==="reset"){ full=""; paint(); }
+          else if(j.type==="done" && j.text){ full=j.text; paint(); }
+          else if(j.type==="error"){ full="Error: "+(j.message||j.text||j.code); paint(); }
           else if(j.type==="status"){ bubble.setContent(j.text||"Waiting…",true); }
         }catch{}
       }
     }
+    paint();
     if(!full) bubble.setContent("(no response)",false);
   }catch(e){
     if(e.name==="AbortError") bubble.setContent(full?full+"\\n\\n[stopped]":"[stopped]",false);

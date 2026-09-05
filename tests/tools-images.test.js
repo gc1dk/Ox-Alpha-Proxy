@@ -113,6 +113,36 @@ describe('Ox Alpha Proxy — dark-only UI (offline)', () => {
     assert.match(css, /popIn/);
   });
 
+  test('driver never reads another chat page (no cross-chat history leak)', () => {
+    const src = read('oxalpha.js');
+    assert.doesNotMatch(src, /\|\| this\.page/);
+  });
+
+  test('server never 500s new-chat and auto-creates unknown chat ids', () => {
+    const src = read('server.js');
+    assert.match(src, /new-chat ensureChat deferred/);
+    assert.match(src, /if \(chatId && !chat\) chatId = '';/);
+  });
+
+  test('client streams with throttled paints and recovers from 404', () => {
+    const js = read('public/chat-assets/chat.js');
+    assert.match(js, /lastPaint/);
+    assert.match(js, /Date\.now\(\)-lastPaint>70/);
+    assert.match(js, /res\.status===404/);
+    assert.doesNotMatch(js, /randomUUID/);
+    assert.match(js, /clearMessages\(\); showEmpty\(\);/);
+  });
+
+  test('settings modal nests all sections inside the body', () => {
+    const html = read('public/chat/index.html');
+    const b = html.indexOf('settings-modal-body');
+    const f = html.indexOf('settings-modal-footer');
+    for (const needle of ['settings-section-label">Language', 'settings-section-label">Data', 'settings-about', 'id="exportMd"']) {
+      const i = html.indexOf(needle);
+      assert.ok(i > b && i < f, `${needle} must be inside modal body`);
+    }
+  });
+
   test('flashlight hover follows the cursor', () => {
     const css = read('public/chat-assets/chat.css');
     assert.match(css, /\.spotlight::before/);

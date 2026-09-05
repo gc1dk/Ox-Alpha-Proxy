@@ -993,10 +993,11 @@ app.post('/api/chat', (req, res) => {
   }
   let chatId = String((req.body && req.body.chatId) || '').trim();
   let chat = chatId ? getChat(chatId) : null;
-  if (chatId && (!chat || chat.owner !== clientId)) {
+  if (chat && chat.owner !== clientId) {
     res.status(404).json({ error: 'chat not found' });
     return;
   }
+  if (chatId && !chat) chatId = '';
   if (!chat) {
     chatId = crypto.randomUUID();
     chat = { id: chatId, owner: clientId, title: message.slice(0, 40), createdAt: Date.now(), updatedAt: Date.now(), messages: [] };
@@ -1018,10 +1019,10 @@ app.post('/api/new-chat', async (req, res) => {
   saveStore();
   try {
     await driver.ensureChat(chatId);
-    res.json({ ok: true, id: chatId });
   } catch (e) {
-    res.status(500).json({ error: String((e && e.message) || e) });
+    console.warn('[server] new-chat ensureChat deferred:', String((e && e.message) || e));
   }
+  res.json({ ok: true, id: chatId });
 });
 
 app.post('/api/stop', async (req, res) => {
