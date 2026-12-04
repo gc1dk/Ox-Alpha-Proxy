@@ -544,33 +544,92 @@ async function buildAndCompactFeed(chat, driver) {
 
 
 // ---- tool calling helpers (for OpenAI compat + Ox Alpha) ----
+function _balancedJson(str, from){
+  let depth=0, inStr=false, esc=false;
+  for(let i=from;i<str.length;i++){
+    const ch=str[i];
+    if(inStr){ if(esc){esc=false;} else if(ch==='\\'){esc=true;} else if(ch==='"'){inStr=false;} continue; }
+    if(ch==='"'){inStr=true;continue;}
+    if(ch==='{'||ch==='[') depth++;
+    else if(ch==='}'||ch===']'){ depth--; if(depth===0) return str.slice(from,i+1); }
+  }
+  return null;
+}
+function _normalizeCalls(arr){
+  if(!Array.isArray(arr)) return null;
+  const out = arr.map((c,i)=>{
+    if(!c || typeof c!=='object') return null;
+    const fn = c.function || c;
+    const name = fn.name || c.name || (fn.function&&fn.function.name);
+    if(!name) return null;
+    let args = fn.arguments!==undefined ? fn.arguments : (fn.parameters!==undefined ? fn.parameters : c.arguments);
+    if(args===undefined || args===null) args={};
+    return {
+      id: c.id || `call_${Date.now().toString(36)}_${i}`,
+      name: String(name),
+      arguments: typeof args==='string' ? args : JSON.stringify(args),
+    };
+  }).filter(Boolean);
+  return out.length ? out : null;
+}
 function parseToolCalls(text){
   if(!text) return null;
-  // Look for json block with tool_calls
-  const re = /```json\s*(\{[\s\S]*?"tool_calls"[\s\S]*?\})\s*```/i;
-  let m = text.match(re);
-  let jsonStr = null;
-  if(m) jsonStr = m[1];
-  else {
-    // also try raw json object containing tool_calls
-    const re2 = /\{[\s\S]*"tool_calls"\s*:\s*\[[\s\S]*?\][\s\S]*?\}/;
-    m = text.match(re2);
-    if(m) jsonStr = m[0];
+  const t = String(text);
+  const collect=[];
+  const fenced = t.matchAll(/```(?:json|toolcode)?\s*([\s\S]*?)```/gi);
+  for(const m of fenced){
+    const body=m[1].trim();
+    if(!body.includes('tool_call') && !body.includes('function_call') && !body.includes('"name"')) continue;
+    try{
+      const j=JSON.parse(body);
+      if(j.tool_calls||j.toolCalls){ const c=_normalizeCalls(j.tool_calls||j.toolCalls); if(c) collect.push(...c); }
+      else if(Array.isArray(j)){ const c=_normalizeCalls(j); if(c) collect.push(...c); }
+      else if(j.name){ const c=_normalizeCalls([j]); if(c) collect.push(...c); }
+      else if(j.function_call){ const c=_normalizeCalls([j.function_call]); if(c) collect.push(...c); }
+    }catch{}
   }
-  if(!jsonStr) return null;
-  try{
-    const j = JSON.parse(jsonStr);
-    const calls = j.tool_calls || j.toolCalls || [];
-    if(!Array.isArray(calls) || !calls.length) return null;
-    return calls.map((c,i)=>({
-      id: c.id || `call_${Date.now()}_${i}`,
-      name: c.function?.name || c.name,
-      arguments: typeof c.function?.arguments==="string" ? c.function.arguments : JSON.stringify(c.function?.arguments||c.arguments||{})
-    })).filter(c=>c.name);
-  }catch{ return null; }
+  if(!collect.length){
+    const key=t.indexOf('"tool_calls"');
+    if(key!==-1){
+      const braceStart=t.lastIndexOf('{',key);
+      if(braceStart!==-1){
+        const raw=_balancedJson(t,braceStart);
+        if(raw){ try{ const j=JSON.parse(raw); const c=_normalizeCalls(j.tool_calls||j.toolCalls); if(c) collect.push(...c); }catch{} }
+      }
+    }
+  }
+  if(!collect.length){
+    const xml=[...t.matchAll(/<tool_call[^>]*>([\s\S]*?)<\/tool_call>/gi)];
+    for(const m of xml){
+      let body=m[1].trim();
+      try{
+        const j=JSON.parse(body);
+        if(j.name){ const c=_normalizeCalls([j]); if(c) collect.push(...c); }
+        else if(j.tool_calls){ const c=_normalizeCalls(j.tool_calls); if(c) collect.push(...c); }
+        else if(Array.isArray(j)){ const c=_normalizeCalls(j); if(c) collect.push(...c); }
+      }catch{
+        const nm=body.match(/"name"\s*:\s*"([^"]+)"/), ar=body.match(/"arguments"\s*:\s*(\{[\s\S]*?\})\s*[,}]/);
+        if(nm) collect.push({ id:`call_${Date.now().toString(36)}_${collect.length}`, name:nm[1], arguments:ar?ar[1]:'{}' });
+      }
+    }
+  }
+  if(!collect.length){
+    const fc=t.match(/"function_call"\s*:\s*(\{)/);
+    if(fc){
+      const raw=_balancedJson(t,t.indexOf('{',fc.index));
+      if(raw){ try{ const j=JSON.parse(raw); const c=_normalizeCalls([j]); if(c) collect.push(...c); }catch{} }
+    }
+  }
+  const seen=new Set();
+  const dedup=collect.filter(c=>{ const k=c.name+'|'+c.arguments; if(seen.has(k)) return false; seen.add(k); return true; });
+  return dedup.length ? dedup : null;
 }
 function stripToolBlock(text){
-  return text.replace(/```json\s*\{[\s\S]*?"tool_calls"[\s\S]*?\}\s*```/gi,"").trim();
+  return String(text||'')
+    .replace(/```(?:json|toolcode)?\s*\{[\s\S]*?"tool_calls"[\s\S]*?\}\s*```/gi,'')
+    .replace(/<tool_call[^>]*>[\s\S]*?<\/tool_call>/gi,'')
+    .replace(/\{[\s\S]*?"tool_calls"\s*:\s*\[[\s\S]*?\]\s*\}/g,'')
+    .trim();
 }
 async function runToolLoop({chatId, clientId, text, onDelta, maxIter=6}){
   let cur = text;
@@ -894,7 +953,19 @@ async function pump() {
             }
           } else {
             if (job.openai) {
-              sseOpenAI(job.res, oaiChunk(job.id, ''));
+              const streamCalls = job.tools && job.tools.length ? parseToolCalls(finalText) : null;
+              if (streamCalls && streamCalls.length) {
+                sseOpenAI(job.res, JSON.stringify({
+                  id: 'chatcmpl-' + job.id, object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model: 'ox-alpha-proxy',
+                  choices: [{ index: 0, delta: { role: 'assistant', tool_calls: streamCalls.map((c, i) => ({ index: i, id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments } })) }, finish_reason: null }],
+                }));
+                sseOpenAI(job.res, JSON.stringify({
+                  id: 'chatcmpl-' + job.id, object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model: 'ox-alpha-proxy',
+                  choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }],
+                }));
+              } else {
+                sseOpenAI(job.res, oaiChunk(job.id, ''));
+              }
               sseOpenAI(job.res, '[DONE]');
             } else {
               sse(job.res, { type: 'done', text: finalText });
@@ -1387,17 +1458,30 @@ app.post('/v1/chat/completions', async (req, res) => {
   const systemMsgs = messages.filter(m=>m && m.role==='system').map(m=> typeof m.content==='string'? m.content : JSON.stringify(m.content)).join('\n');
   const tools = Array.isArray(body.tools) ? body.tools : null;
   const toolChoice = body.tool_choice || null;
-  const lastUser = [...messages].reverse().find((m) => m && (m.role === 'user' || m.role === 'assistant' || m.role === 'tool'));
-  const parsed = await parseOpenAIUserMessage(lastUser ? lastUser.content : '');
+  const toolNameOf = (tc) => (tc && tc.type === 'function' && tc.function && tc.function.name) || null;
+  const forcedToolName = toolChoice && typeof toolChoice === 'object' ? toolNameOf(toolChoice) : null;
+  const toolsDisabled = toolChoice === 'none';
+  const toolTail = messages.filter((m) => m && (m.role === 'tool' || (m.role === 'assistant' && Array.isArray(m.tool_calls))));
+  const lastUser = [...messages].reverse().find((m) => m && (m.role === 'user' || (m.role === 'assistant' && !Array.isArray(m.tool_calls))));
+  let parsed = lastUser ? await parseOpenAIUserMessage(lastUser.content) : { text: '', images: [] };
+  if (toolTail.length && !parsed.text) {
+    parsed = { text: toolTail.map((m) => {
+      if (m.role === 'tool') return `Tool result${m.tool_call_id ? ' (call ' + m.tool_call_id + ')' : ''}:\n${typeof m.content === 'string' ? m.content : JSON.stringify(m.content)}`;
+      return null;
+    }).filter(Boolean).join('\n\n') + '\n\nContinue the task. If you need another tool, call it; otherwise give the final answer.', images: [] };
+  }
   // Thinking level like Gemini: Standard / Extended / Deep Think (from header or body)
   const thinkingLevel = String(req.header('x-thinking-level') || body.thinking_level || body.thinkingLevel || '').toLowerCase().trim();
   let prompt = parsed.text;
   if(thinkingLevel==='extended' || thinkingLevel==='high') prompt = '[Thinking Level: Extended — think step-by-step, be thorough, explore alternatives]\n' + prompt;
   else if(thinkingLevel==='low' || thinkingLevel==='standard') prompt = '[Thinking Level: Standard — be concise, low latency]\n' + prompt;
   // If client sent tools, prepend tool instruction so Ox Alpha knows to output tool_calls
-  if(tools && tools.length){
+  if(tools && tools.length && !toolsDisabled){
     const instr = toolInstruction(tools);
-    prompt = instr + "\n\nUser:\n" + prompt;
+    const force = forcedToolName
+      ? "\n\nYou MUST call the tool named \"" + forcedToolName + "\" now with a tool_calls block. Do not answer in plain text."
+      : (toolChoice === 'required' ? "\n\nYou MUST use one of the tools with a tool_calls block. Do not answer in plain text." : "");
+    prompt = instr + force + "\n\nUser:\n" + prompt;
   }
   const images = parsed.images;
   if (!prompt && !images.length) {
@@ -1447,7 +1531,7 @@ app.post('/v1/chat/completions', async (req, res) => {
         'X-Accel-Buffering': 'no',
       });
       res.flushHeaders && res.flushHeaders();
-      const job = { id: ++jobSeq, chatId, message: prompt, images: images || [], res, aborted: false, clientId, openai: true };
+      const job = { id: ++jobSeq, chatId, message: prompt, images: images || [], res, aborted: false, clientId, openai: true, tools: tools || null };
       req.on('aborted', () => {
         job.aborted = true;
       });
@@ -1507,6 +1591,11 @@ app.post('/v1/chat/completions', async (req, res) => {
       object: 'chat.completion',
       created: Math.floor(Date.now() / 1000),
       model: 'ox-alpha-proxy',
+      usage: {
+        prompt_tokens: Math.ceil((prompt.length + JSON.stringify(messages).length) / 4),
+        completion_tokens: Math.ceil(finalText.length / 4),
+        total_tokens: Math.ceil((prompt.length + JSON.stringify(messages).length + finalText.length) / 4),
+      },
       choices: [{ index: 0, message: { role: 'assistant', content: stripToolBlock(finalText)||finalText }, finish_reason: 'stop' }],
     });
   } catch (e) {
@@ -1531,6 +1620,10 @@ app.get('/v1/models', (req, res) => {
       mk('ox-alpha-thinking', 'Ox Alpha — Thinking (extended)'),
     ],
   });
+});
+app.get('/v1/models/:id', (req, res) => {
+  const id = decodeURIComponent(req.params.id || '');
+  res.json({ id, object: 'model', created: Math.floor(Date.now()/1000), owned_by: 'ox-alpha', name: 'Ox Alpha (alias ' + id + ')' });
 });
 app.get('/health', (req,res)=>res.json({ ok:true, model:'ox-alpha', version: APP_VERSION, uptime: process.uptime() }));
 app.get('/v1/health', (req,res)=>res.json({ ok:true }));

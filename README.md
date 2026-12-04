@@ -121,11 +121,14 @@ curl http://localhost:3000/v1/chat/completions \
  -d '{"model":"ox-alpha","messages":[{"role":"user","content":"Hello"}],"stream":true}'
 ```
 
-- `model` any string (upstream is Ox Alpha’s current)
+- `model` any string (upstream is Ox Alpha's current)
 - `stream:true` → `chat.completion.chunk` + `[DONE]`
 - `user` or `X-Session-Id` → persistent session
-- `tools`/`tool_choice` fully supported (native tool calling), `response_format` for JSON
-- Auth same as `/api/*`. No hidden system prompt/tools injected for API — clean passthrough for IDEs.
+- `tools` + `tool_choice` (`auto` / `required` / `none` / `{"type":"function","function":{"name":…}}`) — native tool calling: the reply comes back as `tool_calls` (`finish_reason:"tool_calls"`), send results as `{"role":"tool","tool_call_id":…}` and the loop continues. Works in opencode, hermes, Cursor, Cline, Continue, Zed, aider, Neovim, Claude Code (`/v1/messages`), Codex (`/v1/responses`).
+- `usage` returned on non-stream (approx token counts)
+- Auth same as `/api/*`. No hidden system prompt injected for API — clean passthrough for IDEs.
+
+Tool-call output formats parsed automatically: fenced ` ```json {"tool_calls":[…]}` `, raw JSON objects, `<tool_call>{"name":…}</tool_call>` XML tags, legacy `function_call`.
 
 **Point your IDE/CLI at it:** see `docs/ide-cli.md` — hermes, opencode, aider, Continue, Cline, Zed, Neovim, Obsidian configs.
 
