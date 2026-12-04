@@ -110,6 +110,7 @@ function scrollToBottom(){ const w=$(".messages-wrap"); if(w) w.scrollTop=w.scro
 function addUserBubble(text, imgs, files){
   const wrap=document.createElement("div");
   wrap.className="msg msg-user";
+  wrap.title=new Date().toLocaleTimeString();
   let media="";
   if(imgs && imgs.length) media+=`<div class="user-imgs">${imgs.map(im=>`<img src="${im.url}" alt="">`).join("")}</div>`;
   if(files && files.length) media+=`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">${files.map(f=>`<span style="background:var(--surface2);border:1px solid var(--border);padding:4px 8px;border-radius:999px;font-size:12px;display:inline-flex;align-items:center;gap:6px">${FILE_SVG} ${escapeHtml(f.name)}</span>`).join("")}</div>`;
@@ -261,8 +262,16 @@ function wireComposer(){
   const tas=$$(".empty-input-box textarea, .input-box textarea");
   tas.forEach(ta=>{
     if(ta.dataset.wired) return; ta.dataset.wired="1";
+    let cc=ta.parentElement.querySelector(".ox-charcount");
+    if(!cc){ cc=document.createElement("span"); cc.className="ox-charcount"; ta.parentElement.appendChild(cc); }
+    const upd=()=>{
+      const n=ta.value.length;
+      cc.textContent=n>200?(n.toLocaleString()+" chars"):"";
+    };
+    upd();
     ta.addEventListener("input",()=>{
       ta.style.height="auto"; ta.style.height=Math.min(ta.scrollHeight,160)+"px";
+      upd();
       updateSendState();
     });
     ta.addEventListener("keydown",e=>{
@@ -550,6 +559,12 @@ function wireChrome(){
     for(const ch of chats) await fetch("/api/chat-delete",{method:"POST",headers:{"Content-Type":"application/json",...clientHeaders()},body:JSON.stringify({chatId:ch.id})});
     activeChatId=null; clearMessages(); showEmpty(); refreshChats(); toast("Cleared");
   });
+  fetch("/api/stats",{headers:clientHeaders()}).then(r=>r.ok?r.json():null).then(s=>{
+    if(!s) return;
+    const bar=byId("ctxBar"), label=byId("ctxLabel");
+    if(bar) bar.style.width=Math.max(2,Math.min(100,s.contextUsedPercent||0))+"%";
+    if(label) label.textContent=`Context: ${(s.approxTokens||0).toLocaleString()} / 1,000,000 tokens (${s.contextUsedPercent||0}%) — max 1M`;
+  }).catch(()=>{});
   document.documentElement.setAttribute("data-theme","dark");
   try{ localStorage.removeItem("ox_theme"); }catch{}
   document.addEventListener("pointermove",(e)=>{

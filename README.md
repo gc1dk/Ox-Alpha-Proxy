@@ -1,5 +1,7 @@
 # Ox Alpha Proxy — Ox Alpha gateway
 
+> **1,000,000-token context. Max.** That is the whole point — a 1M-context stealth reasoning model, self-hosted, free, OpenAI-compatible.
+
 > I got tired of waiting for limits and losing context. So I built something.
 
 An open-source proxy that gives you a slick, Ox Alpha-style chat experience by driving the official **oxalpha.com/chat** in a headless browser, then streaming the response back to a clean, self-hosted interface. Unlimited memory, tool calling, file preview, voice — like `gc1dk/chatgpt-proxy` but for Ox Alpha.
@@ -11,6 +13,7 @@ An open-source proxy that gives you a slick, Ox Alpha-style chat experience by d
 ## Features
 
 - **Real Ox Alpha** — replies come from the real `oxalpha.com/chat` session (Playwright + fetch hybrid)
+- **1,000,000-token context max** — the full 1M window, not a demo slice. `CONTEXT_BUDGET` (default 320k chars ≈ 1M tokens of headroom for the model's tokenizer) + auto-compaction means you never see "message too long"
 - **Stealth reasoning, 1M context** — `z-ai/glm-5.3-flash` via Ox Alpha. Built-in prompt: *You are Ox Alpha — Stealth Reasoning Model, 1M tokens*. You think as long as necessary, custom thinking level, thinking dropdown
 - **Unlimited memory (Auto)** — saved transcript is source of truth; long chats auto-compact into rolling summary (`CONTEXT_BUDGET` default 320k chars). No “message too long”
 - **Cross-restart memory** — transcript re-fed as hidden context on restart
@@ -122,6 +125,8 @@ curl http://localhost:3000/v1/chat/completions \
  -H "Content-Type: application/json" \
  -d '{"model":"ox-alpha","messages":[{"role":"user","content":"Hello"}],"stream":true}'
 ```
+
+> Every model id serves the **1M-token context window** — send the whole repo, a 500-page spec, a full transcript. Auto-compaction (rolling summary) keeps long chats inside the window automatically; cross-restart memory re-feeds the transcript as hidden context.
 
 - `model` any string (upstream is Ox Alpha's current)
 - `stream:true` → `chat.completion.chunk` + `[DONE]`

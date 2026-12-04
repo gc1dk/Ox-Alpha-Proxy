@@ -230,3 +230,13 @@ a{color:var(--accent)}
 /* Drag & drop overlay */
 .chat-area.ox-dragging::after{content:"Drop files to attach";position:absolute;inset:0;z-index:25;display:grid;place-items:center;background:rgba(10,10,15,.72);backdrop-filter:blur(2px);color:var(--text);font-weight:700;font-size:15px;border:2px dashed var(--accent);border-radius:12px;pointer-events:none}
 .chat-area{position:relative}
+/* Context gauge in settings */
+.settings-context-gauge{display:flex;flex-direction:column;gap:6px;padding:4px 2px}
+.settings-context-gauge .bar{height:6px;border-radius:999px;background:var(--surface2);border:1px solid var(--border);overflow:hidden}
+.settings-context-gauge .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:999px;transition:width .4s}
+.settings-context-gauge span{font-size:12px;color:var(--muted)}
+/* Char counter */
+.ox-charcount{position:absolute;right:14px;bottom:-18px;font-size:11px;color:var(--muted);pointer-events:none}
+.empty-input-box,.input-box{position:relative}
+/* Code block header + assistant bubble polish */
+.code-block-header .lang{color:var(--accent2)}

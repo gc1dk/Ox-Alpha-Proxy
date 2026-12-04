@@ -1272,6 +1272,54 @@ app.get('/api/chats', (req, res) => {
   res.json({ chats: list, activeChatId: active });
 });
 
+app.get('/api/search', (req, res) => {
+  const clientId = clientIdOf(req);
+  const q = String(req.query.q || '').trim().toLowerCase();
+  if (!q) { res.json({ results: [] }); return; }
+  const results = [];
+  for (const c of ownedChats(clientId)) {
+    const titleHit = (c.title || '').toLowerCase().includes(q);
+    const msgs = [];
+    for (const m of (c.messages || [])) {
+      const text = String(m.text || '');
+      const i = text.toLowerCase().indexOf(q);
+      if (i !== -1) msgs.push({ role: m.role, snippet: text.slice(Math.max(0, i - 60), i + q.length + 60) });
+      if (msgs.length >= 3) break;
+    }
+    if (titleHit || msgs.length) {
+      results.push({ id: c.id, title: c.title || 'New chat', updatedAt: c.updatedAt || 0, titleMatch: titleHit, messages: msgs });
+    }
+    if (results.length >= 30) break;
+  }
+  res.json({ results });
+});
+
+app.get('/api/stats', (req, res) => {
+  const clientId = clientIdOf(req);
+  const chats = ownedChats(clientId);
+  let userMsgs = 0, assistantMsgs = 0, chars = 0;
+  for (const c of chats) for (const m of (c.messages || [])) {
+    if (m.role === 'user') userMsgs++;
+    else if (m.role === 'assistant') assistantMsgs++;
+    chars += String(m.text || '').length;
+  }
+  res.json({
+    chats: chats.length,
+    userMessages: userMsgs,
+    assistantMessages: assistantMsgs,
+    characters: chars,
+    approxTokens: Math.ceil(chars / 4),
+    contextMaxTokens: 1000000,
+    contextMaxChars: CONTEXT_BUDGET_CHARS,
+    contextUsedPercent: Math.min(100, Math.round((chars / (1000000 * 4)) * 1000) / 10),
+    model: 'Ox Alpha — Stealth Reasoning, 1M context',
+    uptimeSec: Math.round(process.uptime()),
+    version: APP_VERSION,
+    busy: !!currentJob,
+    queued: queue.length,
+  });
+});
+
 app.post('/api/reset-session', async (req, res) => {
   if (AUTH_TOKEN && !req.masterAuth) {
     res.status(403).json({ error: 'master token required' });
