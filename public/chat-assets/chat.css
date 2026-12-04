@@ -212,3 +212,21 @@ a{color:var(--accent)}
 .settings-about{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;color:var(--muted);padding:4px 2px}
 .settings-about a{color:var(--accent2);text-decoration:none}
 .settings-about a:hover{text-decoration:underline}
+/* Sidebar search */
+.sidebar-search{display:flex;align-items:center;gap:8px;margin:8px 2px 2px;padding:8px 10px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--muted);transition:border-color .15s}
+.sidebar-search:focus-within{border-color:var(--accent)}
+.sidebar-search input{flex:1;min-width:0;background:transparent;border:0;outline:none;color:var(--text);font:inherit;font-size:13px}
+.sidebar-search input::placeholder{color:var(--muted)}
+/* Chat item rename */
+.chat-item-actions{display:flex;gap:2px;opacity:0;transition:opacity .15s;flex:none}
+.chat-item:hover .chat-item-actions,.chat-item.active .chat-item-actions{opacity:1}
+.chat-item-rename,.chat-item-delete{width:22px;height:22px;border-radius:6px;border:0;background:transparent;color:var(--muted);cursor:pointer;display:grid;place-items:center}
+.chat-item-rename:hover{background:var(--surface2);color:var(--accent2)}
+/* Mic dictation */
+.mic-btn{width:36px;height:36px;border-radius:50%;border:0;background:transparent;color:var(--muted);display:grid;place-items:center;cursor:pointer;flex:none;transition:color .15s,background .15s}
+.mic-btn:hover{background:var(--surface2);color:var(--text)}
+.mic-btn.recording{color:#ff453a;background:rgba(255,69,58,.12);animation:micPulse 1.2s infinite}
+@keyframes micPulse{0%,100%{box-shadow:0 0 0 0 rgba(255,69,58,.35)}50%{box-shadow:0 0 0 8px rgba(255,69,58,0)}}
+/* Drag & drop overlay */
+.chat-area.ox-dragging::after{content:"Drop files to attach";position:absolute;inset:0;z-index:25;display:grid;place-items:center;background:rgba(10,10,15,.72);backdrop-filter:blur(2px);color:var(--text);font-weight:700;font-size:15px;border:2px dashed var(--accent);border-radius:12px;pointer-events:none}
+.chat-area{position:relative}

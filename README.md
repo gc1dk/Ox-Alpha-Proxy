@@ -31,6 +31,8 @@ An open-source proxy that gives you a slick, Ox Alpha-style chat experience by d
 - **Auto driver healing** — selectors cached to `selectors.json`, heuristic fallbacks, healed on every send
 - **Auth + accounts** — optional `AUTH_TOKEN` → login/signup (`scrypt` hashes), per-account chats, `Authorization: Bearer` or `X-Client-Id`+`X-Client-Token` for APIs, per-client rate limits
 - **At-rest encryption** — `ENCRYPT_KEY` → AES-256-GCM for `chats.json`/`settings.json`
+- **Shortcuts** — `Ctrl/Cmd+K` new chat, `Esc` stop generation / close modal
+- **Search chats** — filter sidebar by title
 - **Mobile** — sidebar drawer, overlay, jump pill
 - **MIT**
 

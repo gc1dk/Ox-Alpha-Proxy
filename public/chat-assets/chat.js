@@ -8,6 +8,7 @@ let sending=false;
 let abortCtrl=null;
 let pendingImages=[];
 let pendingFiles=[];
+let sidebarQuery=null;
 const MAX_IMAGES=2, MAX_FILES=3, MAX_IMG_MB=5, MAX_FILE_KB=100;
 const FILE_SVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>';
 const COPY_SVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"></path></svg>';
@@ -53,6 +54,8 @@ function clientHeaders(){
 function renderSidebar(chats){
   if(!sidebarChats) return;
   sidebarChats.innerHTML="";
+  const q=(sidebarQuery&&sidebarQuery.value||"").trim().toLowerCase();
+  if(q) chats=chats.filter(c=>(c.title||"").toLowerCase().includes(q));
   const groups={today:[],yesterday:[],older:[]};
   const now=Date.now();
   chats.forEach(c=>{
@@ -70,10 +73,18 @@ function renderSidebar(chats){
     arr.forEach(ch=>{
       const el=document.createElement("div");
       el.className="chat-item"+(ch.id===activeChatId?" active":"");
-      el.innerHTML=`<span class="chat-item-title">${escapeHtml(ch.title||"New chat")}</span><button class="chat-item-delete" title="Delete">×</button>`;
+      el.innerHTML=`<span class="chat-item-title">${escapeHtml(ch.title||"New chat")}</span><span class="chat-item-actions"><button class="chat-item-rename" title="Rename"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="11" height="11"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4Z"/></svg></button><button class="chat-item-delete" title="Delete">×</button></span>`;
       el.addEventListener("click",e=>{
-        if(e.target.closest(".chat-item-delete")) return;
+        if(e.target.closest(".chat-item-delete")||e.target.closest(".chat-item-rename")) return;
         openChat(ch.id);
+      });
+      el.querySelector(".chat-item-rename").addEventListener("click",async e=>{
+        e.stopPropagation();
+        const cur=ch.title||"New chat";
+        const nv=prompt("Rename chat",cur);
+        if(nv===null||!nv.trim()||nv.trim()===cur) return;
+        await fetch("/api/chat-rename",{method:"POST",headers:{"Content-Type":"application/json",...clientHeaders()},body:JSON.stringify({chatId:ch.id,title:nv.trim().slice(0,60)})});
+        refreshChats(); toast("Renamed");
       });
       el.querySelector(".chat-item-delete").addEventListener("click",async e=>{
         e.stopPropagation();
@@ -314,26 +325,79 @@ function wireComposer(){
       img.src=url;
     });
   }
+  async function intakeFiles(fileList){
+    const files=Array.from(fileList||[]);
+    for(const f of files){
+      if(/^image\//.test(f.type)){
+        if(pendingImages.length>=MAX_IMAGES) continue;
+        if(f.size>MAX_IMG_MB*1024*1024){ toast(`"${f.name}" too large (max ${MAX_IMG_MB}MB)`); continue; }
+        const dataUrl=await downscaleImage(f,1280,0.82);
+        if(!dataUrl){ toast(`Could not read "${f.name}"`); continue; }
+        const base=f.name&&f.name.replace(/\.[a-z0-9]+$/i,"")||"image";
+        pendingImages.push({url:dataUrl,name:base+".jpg"});
+      } else {
+        if(pendingFiles.length>=MAX_FILES) continue;
+        const text=await f.text().catch(()=>"");
+        if(text.length>MAX_FILE_KB*1024) { toast(`"${f.name}" too large (max ${MAX_FILE_KB}KB)`); continue; }
+        pendingFiles.push({name:f.name||"file.txt",size:f.size||text.length,text});
+      }
+    }
+    renderStrips(); updateSendState();
+  }
   $$(".ox-attach input[type='file']").forEach(inp=>{
     if(inp.dataset.wired) return; inp.dataset.wired="1";
     inp.addEventListener("change",async e=>{
-      const files=Array.from(e.target.files||[]);
-      for(const f of files){
-        if(/^image\//.test(f.type)){
-          if(pendingImages.length>=MAX_IMAGES) continue;
-          if(f.size>MAX_IMG_MB*1024*1024){ toast(`"${f.name}" too large (max ${MAX_IMG_MB}MB)`); continue; }
-          const dataUrl=await downscaleImage(f,1280,0.82);
-          if(!dataUrl){ toast(`Could not read "${f.name}"`); continue; }
-          const base=f.name.replace(/\.[a-z0-9]+$/i,"")||"image";
-          pendingImages.push({url:dataUrl,name:base+".jpg"});
-        } else {
-          if(pendingFiles.length>=MAX_FILES) continue;
-          const text=await f.text().catch(()=>"");
-          if(text.length>MAX_FILE_KB*1024) { toast(`"${f.name}" too large (max ${MAX_FILE_KB}KB)`); continue; }
-          pendingFiles.push({name:f.name,size:f.size,text});
-        }
-      }
-      renderStrips(); updateSendState(); e.target.value="";
+      await intakeFiles(e.target.files);
+      e.target.value="";
+    });
+  });
+  ["paste"].forEach(ev=>{
+    document.addEventListener(ev,async e=>{
+      const cd=e.clipboardData; if(!cd) return;
+      const items=Array.from(cd.items||[]);
+      const imgs=items.filter(i=>i.kind==="file"&&/^image\//.test(i.type)).map(i=>i.getAsFile()).filter(Boolean);
+      const ta=e.target&&e.target.closest&&e.target.closest("textarea");
+      if(imgs.length){ e.preventDefault(); await intakeFiles(imgs); toast("Image pasted"); }
+      else if(!ta && cd.files && cd.files.length){ await intakeFiles(cd.files); }
+    });
+  });
+  const dropZone=$(".chat-area");
+  if(dropZone && !dropZone.dataset.dropwired){
+    dropZone.dataset.dropwired="1";
+    let dragDepth=0;
+    dropZone.addEventListener("dragover",e=>{ e.preventDefault(); dropZone.classList.add("ox-dragging"); });
+    dropZone.addEventListener("dragleave",()=>{ if(--dragDepth<=0){ dragDepth=0; dropZone.classList.remove("ox-dragging"); } });
+    dropZone.addEventListener("drop",async e=>{
+      e.preventDefault(); dragDepth=0; dropZone.classList.remove("ox-dragging");
+      const fs=e.dataTransfer&&e.dataTransfer.files;
+      if(fs&&fs.length) await intakeFiles(fs);
+    });
+  }
+  $$(".mic-btn").forEach(mb=>{
+    if(mb.dataset.wired) return; mb.dataset.wired="1";
+    mb.addEventListener("click",()=>{
+      const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+      if(!SR){ toast("Dictation not supported in this browser"); return; }
+      if(mb.classList.contains("recording")){ mb.dataset.stop="1"; mb._rec&&mb._rec.stop(); return; }
+      try{
+        const rec=new SR(); mb._rec=rec;
+        rec.lang="en-US"; rec.interimResults=true; rec.continuous=true;
+        const ta=mb.closest(".empty-input-box,.input-box")?.querySelector("textarea");
+        if(!ta) return;
+        mb.classList.add("recording"); delete mb.dataset.stop;
+        rec.onresult=(ev)=>{
+          let fin="",inter="";
+          for(let i=ev.resultIndex;i<ev.results.length;i++){
+            const r=ev.results[i];
+            if(r.isFinal) fin+=r[0].transcript; else inter+=r[0].transcript;
+          }
+          if(fin){ ta.value=(ta.value?ta.value+" ":"")+fin.trim(); ta.dispatchEvent(new Event("input")); ta.focus(); }
+        };
+        const end=()=>{ mb.classList.remove("recording"); try{rec.stop();}catch{} };
+        rec.onend=()=>{ mb.classList.remove("recording"); };
+        rec.onerror=(ev)=>{ end(); if(ev.error!=="aborted") toast(ev.error==="not-allowed"?"Mic permission denied":"Dictation error"); };
+        rec.start();
+      }catch{ toast("Dictation failed to start"); }
     });
   });
   $$(".empty-chip").forEach(ch=>{
@@ -457,6 +521,13 @@ async function openChat(chatId){
   refreshChats();
 }
 function wireChrome(){
+  document.addEventListener("keydown",(e)=>{
+    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){ e.preventDefault(); $(".new-chat-btn")?.click(); }
+    else if(e.key==="Escape"){
+      if(settingsModal&&settingsModal.style.display!=="none"){ settingsModal.style.display="none"; return; }
+      if(sending){ abortCtrl?.abort(); const stop=$(".stop-btn"); if(stop) stop.style.display="none"; }
+    }
+  });
   document.addEventListener('click', async (e)=>{
     const nb = e.target.closest('.new-chat-btn');
     if(nb){
@@ -530,6 +601,8 @@ async function loadSettings(){
 }
 async function init(){
   if(!appState()) return;
+  sidebarQuery=byId("sidebarSearch");
+  sidebarQuery?.addEventListener("input",async()=>{ const {chats}=await fetchChats(); renderSidebar(chats); });
   wireComposer(); wireChrome(); await refreshChats();
   const q=new URLSearchParams(location.search).get("q");
   if(q){ const ta=$(".empty-input-box textarea")||$(".input-box textarea"); if(ta){ ta.value=q; ta.dispatchEvent(new Event("input")); } }
